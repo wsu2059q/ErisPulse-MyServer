@@ -46,8 +46,23 @@ def test_setup_registers_cron(main):
     monitor = Monitor(main)
     _run(monitor.setup())
     assert main.sdk.cron.handlers
-    assert main.sdk.cron.tasks[0]["seconds"] == main.cfg.check_interval
-    assert main.sdk.cron.tasks[0]["data"]["action"] == "health_check"
+    assert main.sdk.cron.tasks[0]["interval_seconds"] == main.cfg.check_interval
+    assert main.sdk.cron.tasks[0]["callback_data"]["action"] == "health_check"
+
+
+def test_cron_trigger_uses_callback_data(main, monkeypatch):
+    """Cron 真实载荷把业务参数放在 callback_data：触发后要能落到 check_all。"""
+    called = []
+
+    async def fake_check_all(self):
+        called.append(True)
+
+    monkeypatch.setattr(Monitor, "check_all", fake_check_all)
+    monitor = Monitor(main)
+    _run(monitor._on_cron_trigger(
+        {"callback_data": {"__source": "MyServer", "action": "health_check"}}
+    ))
+    assert called == [True]
 
 
 def test_check_one_online_records_metrics(main, monkeypatch):

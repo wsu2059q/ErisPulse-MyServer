@@ -195,8 +195,11 @@ class FakeCron:
     def list_tasks(self, source=""):
         return []
 
-    def interval(self, seconds, source="", data=None):
-        self.tasks.append({"seconds": seconds, "source": source, "data": data})
+    def interval(self, interval_seconds, source="", callback_data=None):
+# 与 ErisPulse-Cron 的真实签名对齐（interval_seconds / callback_data）
+        self.tasks.append(
+            {"interval_seconds": interval_seconds, "source": source, "callback_data": callback_data}
+        )
 
 
 class FakeAdapterManager:

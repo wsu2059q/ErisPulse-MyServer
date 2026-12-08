@@ -55,9 +55,9 @@ class Monitor:
             existing = self.main.sdk.Cron.list_tasks(source="MyServer")
             if not existing:
                 self.main.sdk.Cron.interval(
-                    seconds=int(cfg.check_interval),
+                    interval_seconds=int(cfg.check_interval),
                     source="MyServer",
-                    data={"__source": "MyServer", "action": "health_check"},
+                    callback_data={"__source": "MyServer", "action": "health_check"},
                 )
                 self.logger.info(texts.t("cron_registered", interval=cfg.check_interval))
             else:
@@ -67,7 +67,8 @@ class Monitor:
 
     async def _on_cron_trigger(self, info: dict) -> None:
         """{!--< internal-use >!--} Cron 分发入口。"""
-        data = info.get("data", {}) if isinstance(info, dict) else {}
+# Cron 的 trigger_info 字段是 callback_data；data 仅为旧版桩/兼容保留
+        data = (info.get("callback_data") or info.get("data") or {}) if isinstance(info, dict) else {}
         if data.get("__source") != "MyServer":
             return
         action = data.get("action", "")
