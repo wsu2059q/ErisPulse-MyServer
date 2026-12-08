@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ErisPulse-MyServer"
-version = "2.0.0"
+version = "2.0.1"
 description = "AI 原生机房：聊天平台里的服务器管理 —— SSH 会话托管、舰队监控告警、危险命令确认、玻璃控制台"
 readme = "README.md"
 requires-python = ">=3.10"

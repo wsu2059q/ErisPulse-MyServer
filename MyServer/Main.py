@@ -37,7 +37,7 @@ from .service import EXTENSION_PROMPTS, ACCESS, SCHEMAS, SERVICES, ServiceMixin
 from .sessions import SessionManager
 from .ssh import SSHClient
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 
 
 class _NullLogger:
