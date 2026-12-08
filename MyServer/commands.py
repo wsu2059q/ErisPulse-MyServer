@@ -87,7 +87,7 @@ class Menu:
 
     async def show_alerts(self, event) -> None:
         """最近告警。"""
-        alerts = self.main.monitor.recent_alerts(10)
+        alerts = await self.main.monitor.arecent_alerts(10)
         if not alerts:
             await event.reply(texts.t("cmd_done"))
             return

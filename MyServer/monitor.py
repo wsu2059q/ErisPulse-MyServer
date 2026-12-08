@@ -46,6 +46,9 @@ class Monitor:
         self._expiry_notified: set[tuple] = set()
         # name -> (ts, rx_bytes, tx_bytes)：网络速率用上次采样做差
         self._last_net: dict[str, tuple] = {}
+# 落库队列：指标/告警先入内存，单 flusher 异步写；同步 API 不再阻塞事件循环
+        self._pending_rows: list[tuple[str, dict]] = []
+        self._flush_task = None
 
     async def setup(self) -> None:
         """注册 Cron 采集任务（已存在则跳过）。"""
@@ -255,6 +258,68 @@ class Monitor:
 
     # ---------- 存储 ----------
 
+    # ---------- 落库（内存队列 + 异步写） ----------
+
+    _TABLE_SCHEMAS = {
+        METRICS_HISTORY_TABLE: {
+            "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
+            "machine_name": "TEXT NOT NULL",
+            "metric_type": "TEXT NOT NULL",
+            "value": "REAL NOT NULL",
+            "timestamp": "REAL NOT NULL",
+        },
+        ALERTS_TABLE: {
+            "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
+            "machine_name": "TEXT NOT NULL",
+            "alert_type": "TEXT NOT NULL",
+            "message": "TEXT",
+            "timestamp": "REAL NOT NULL",
+        },
+    }
+
+    def _insert_row_sync(self, table: str, row: dict) -> None:
+        try:
+            st = self.main.sdk.storage
+            if not st.HasTable(table):
+                st.CreateTable(table, self._TABLE_SCHEMAS[table])
+            st.Table(table).Insert(row).Execute()
+        except Exception:
+            pass
+
+    def _enqueue_row(self, table: str, row: dict) -> None:
+        """行写入：真实 async 存储后端走进内存队列，由单 flusher 异步落库。"""
+        st = getattr(self.main.sdk, "storage", None)
+        if st is None:
+            return
+        if not hasattr(st, "aHasTable"):
+            self._insert_row_sync(table, row)
+            return
+        self._pending_rows.append((table, row))
+        if len(self._pending_rows) > 5000:
+            del self._pending_rows[:1000]
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = loop.create_task(self._aflush_rows())
+
+    async def _aflush_rows(self) -> None:
+        st = self.main.sdk.storage
+        while self._pending_rows:
+            batch, self._pending_rows = self._pending_rows, []
+            try:
+                for table in {t for t, _ in batch}:
+                    if not await st.aHasTable(table):
+                        await st.aCreateTable(table, self._TABLE_SCHEMAS[table])
+            except Exception:
+                pass
+            for table, row in batch:
+                try:
+                    await st.Table(table).Insert(row).aExecute()
+                except Exception:
+                    pass
+
     def record_metric(self, machine: str, metric: str, value: float) -> None:
         """
         指标历史落库。
@@ -263,25 +328,14 @@ class Monitor:
         :param metric: [str] 指标名
         :param value: [float] 数值
         """
-        try:
-            if not self.main.sdk.storage.HasTable(METRICS_HISTORY_TABLE):
-                self.main.sdk.storage.CreateTable(METRICS_HISTORY_TABLE, {
-                    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
-                    "machine_name": "TEXT NOT NULL",
-                    "metric_type": "TEXT NOT NULL",
-                    "value": "REAL NOT NULL",
-                    "timestamp": "REAL NOT NULL",
-                })
-            self.main.sdk.storage.Table(METRICS_HISTORY_TABLE).Insert({
-                "machine_name": machine, "metric_type": metric,
-                "value": float(value), "timestamp": time.time(),
-            }).Execute()
-        except Exception:
-            pass
+        self._enqueue_row(METRICS_HISTORY_TABLE, {
+            "machine_name": machine, "metric_type": metric,
+            "value": float(value), "timestamp": time.time(),
+        })
 
     def get_metrics(self, machine: str, metric: str, hours: int = 24) -> list:
         """
-        指标历史查询。
+        指标历史查询（同步；仅脚本/测试用，异步上下文请 await aget_metrics）。
 
         :param machine: [str] 机器名
         :param metric: [str] 指标名
@@ -299,6 +353,22 @@ class Monitor:
         except Exception:
             return []
 
+    async def aget_metrics(self, machine: str, metric: str, hours: int = 24) -> list:
+        """指标历史查询（异步）：面板/命令等异步上下文用这个，避免阻塞事件循环。"""
+        st = getattr(self.main.sdk, "storage", None)
+        if st is None or not hasattr(st, "aHasTable"):
+            return self.get_metrics(machine, metric, hours)
+        try:
+            cutoff = time.time() - hours * 3600
+            rows = await (st.Table(METRICS_HISTORY_TABLE)
+                          .Select("value", "timestamp").ToDict()
+                          .Where("machine_name = ? AND metric_type = ? AND timestamp > ?",
+                                 machine, metric, cutoff)
+                          .OrderBy("timestamp").aExecute())
+            return [(r["value"], r["timestamp"]) for r in rows] if rows else []
+        except Exception:
+            return []
+
     def record_alert(self, machine: str, alert_type: str, message: str) -> None:
         """
         告警落库。
@@ -307,25 +377,14 @@ class Monitor:
         :param alert_type: [str] 告警类型
         :param message: [str] 文案
         """
-        try:
-            if not self.main.sdk.storage.HasTable(ALERTS_TABLE):
-                self.main.sdk.storage.CreateTable(ALERTS_TABLE, {
-                    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
-                    "machine_name": "TEXT NOT NULL",
-                    "alert_type": "TEXT NOT NULL",
-                    "message": "TEXT",
-                    "timestamp": "REAL NOT NULL",
-                })
-            self.main.sdk.storage.Table(ALERTS_TABLE).Insert({
-                "machine_name": machine, "alert_type": alert_type,
-                "message": message, "timestamp": time.time(),
-            }).Execute()
-        except Exception:
-            pass
+        self._enqueue_row(ALERTS_TABLE, {
+            "machine_name": machine, "alert_type": alert_type,
+            "message": message, "timestamp": time.time(),
+        })
 
     def recent_alerts(self, limit: int = 50) -> list:
         """
-        最近告警（新在前）。
+        最近告警（新在前；同步，仅脚本/测试用）。
 
         :param limit: [int] 条数上限 (默认: 50)
         :return: [list] 告警行
@@ -334,6 +393,19 @@ class Monitor:
             rows = (self.main.sdk.storage.Table(ALERTS_TABLE)
                     .Select("*").ToDict()
                     .OrderBy("timestamp", desc=True).Limit(int(limit)).Execute())
+            return rows if rows else []
+        except Exception:
+            return []
+
+    async def arecent_alerts(self, limit: int = 50) -> list:
+        """最近告警（异步）：面板/命令等异步上下文用这个。"""
+        st = getattr(self.main.sdk, "storage", None)
+        if st is None or not hasattr(st, "aHasTable"):
+            return self.recent_alerts(limit)
+        try:
+            rows = await (st.Table(ALERTS_TABLE)
+                          .Select("*").ToDict()
+                          .OrderBy("timestamp", desc=True).Limit(int(limit)).aExecute())
             return rows if rows else []
         except Exception:
             return []

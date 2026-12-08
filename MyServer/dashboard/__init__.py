@@ -299,10 +299,11 @@ class DashboardIntegration:
             if bool(cfg.public_geo):
                 item["country_code"] = await self._country_code_of(str(m.get("ip") or ""))
             machines.append(item)
+        alert_rows = await self.main.monitor.arecent_alerts(10) if show("events") else []
         alerts = [
             {"machine": a.get("machine_name"), "type": a.get("alert_type"),
              "time": a.get("timestamp")}
-            for a in self.main.monitor.recent_alerts(10)
+            for a in alert_rows
         ] if show("events") else []
         return {
             "title": str(cfg.public_title or "Server Status"),
@@ -375,7 +376,7 @@ class DashboardIntegration:
         return {
             "stats": stats,
             "machines": machines,
-            "alerts": self.main.monitor.recent_alerts(10),
+            "alerts": await self.main.monitor.arecent_alerts(10),
             "sessions": self.main.sessions.list(),
             "pending_confirms": self.main.gate.pending_count,
         }
@@ -484,14 +485,14 @@ class DashboardIntegration:
     async def _api_alerts(self, request):
         """{!--< internal-use >!--} 最近告警。"""
         limit = int(request.query_params.get("limit", 50))
-        return {"alerts": self.main.monitor.recent_alerts(limit)}
+        return {"alerts": await self.main.monitor.arecent_alerts(limit)}
 
     async def _api_metrics(self, request):
         """{!--< internal-use >!--} 指标历史。"""
         machine = request.query_params.get("machine", "")
         metric = request.query_params.get("metric", "cpu_percent")
         hours = int(request.query_params.get("hours", 24))
-        points = self.main.monitor.get_metrics(machine, metric, hours)
+        points = await self.main.monitor.aget_metrics(machine, metric, hours)
         return {"points": points}
 
     async def _api_files(self, request):
@@ -633,7 +634,7 @@ class DashboardIntegration:
         """{!--< internal-use >!--} 审计清单。"""
         machine = request.query_params.get("machine", "")
         limit = int(request.query_params.get("limit", 50))
-        return {"items": self.main.audit.tail(machine, limit)}
+        return {"items": await self.main.audit.atail(machine, limit)}
 
     # ---- 设置 ----
 

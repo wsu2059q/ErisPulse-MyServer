@@ -128,6 +128,11 @@ class Main(BaseModule, ServiceMixin):
         except Exception:
             pass
         register_commands(self)
+# 机器表/状态表一次性异步预热：之后同步读 API 只碰内存，不再阻塞事件循环
+        try:
+            await self.fleet.awarm()
+        except Exception as e:
+            self.logger.debug(f"fleet warmup failed: {e}")
         self.sessions.max_sessions = max(1, int(self.cfg.max_sessions))
         self.sessions.prefer_tmux = bool(self.cfg.prefer_tmux)
         if bool(self.cfg.monitor_enabled):

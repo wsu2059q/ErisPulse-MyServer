@@ -413,7 +413,7 @@ class ServiceMixin:
 
     async def server_history(self, name: str = "", limit: int = 20, **_) -> dict:
         """最近审计记录。"""
-        rows = self.audit.tail(str(name or ""), max(1, min(int(limit or 20), 100)))
+        rows = await self.audit.atail(str(name or ""), max(1, min(int(limit or 20), 100)))
         return {"count": len(rows), "items": rows}
 
     # ---- 约定服务 ----
