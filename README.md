@@ -10,7 +10,7 @@
 
 # ErisPulse-MyServer
 
-**聊天平台里的 AI 原生机房：SSH 有的全有，SSH 没有的也有——会话托管、舰队监控、危险命令确认、AI 代管、玻璃控制台。**
+**聊天平台里的 AI 原生机房：SSH 有的全有，SSH 没有的也有——会话托管、舰队监控、危险命令确认、AI 代管、本机执行通道。**
 
 把你的小鸡（VPS）、你和你的机器人连起来：在 QQ / Telegram / 云湖 / Kook 等聊天窗口里看状态、跑命令、传文件、收告警；装上 [QvQChat](https://github.com/wsu2059q/ErisPulse-QvQChat) 后更进一步——AI 直接替你管机器，说「看看 web-1 什么情况」「把这个日志拉下来」就行。
 
@@ -85,7 +85,9 @@ docker run -d \
 
 **AI 代管**（装 QvQChat）：生态桥自动注册 `server_list` / `server_status` / `server_exec` / `server_confirm` / `server_session` / `server_upload` / `server_download` / `server_history`。查状态所有人可用，执行类仅管理员。AI 写危险命令时会被同一个确认闸拦住，它必须先向你解释并征得同意。
 
-**玻璃控制台**（Dashboard 视窗）：概览 / 终端（xterm.js 多标签）/ 文件（SFTP 上下传）/ 监控（历史曲线）/ 审计。另有一个可独立分享的公开状态页 `/MyServer/public`（设置里开启 `public_page`，免鉴权、只读监控缓存、支持反代子路径）。
+**控制台**（Dashboard 视窗）：概览 / 终端（xterm.js 多标签）/ 文件（SFTP 上下传）/ 监控（历史曲线）/ 审计。设置页可开启「本机目标」：把运行 ErisPulse 的这台机器作为一个执行目标（本地 shell，不经 SSH），终端可直接挂接。另有一个可独立分享的公开状态页 `/MyServer/public`（设置里开启 `public_page`，免鉴权、只读监控缓存、支持反代子路径）。
+
+本机目标默认关闭。开启后它以保留名 `local` 出现在机器表，命令执行与终端走与远程相同的鉴权、危险命令确认与审计路径；仅控制台操作者可执行，聊天与 AI 工具只能看到条目。它使用模块进程的操作系统权限，请仅在明确需要时开启。公开状态页不展示本机目标。
 
 ## 工作方式
 
