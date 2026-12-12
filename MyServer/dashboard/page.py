@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from importlib import resources
 
-from .. import __version__
-
 
 def _read_static(name: str) -> str:
     """{!--< internal-use >!--} 读包内静态文本。"""
@@ -14,7 +12,7 @@ def _read_static(name: str) -> str:
 
 def view_html() -> str:
     """
-    拼装控制台整页。
+    拼装控制台整页（版本号由 /api/overview 下发，不写入模板）。
 
     :return: [str] 完整 HTML 文本
     """
@@ -23,7 +21,6 @@ def view_html() -> str:
     html = html.replace("/*__UI_JS__*/", _read_static("ui.js"))
     html = html.replace("/*__APP_CSS__*/", _read_static("app.css"))
     html = html.replace("/*__APP_JS__*/", _read_static("app.js"))
-    html = html.replace("__MS_VERSION__", __version__)
     return html
 
 

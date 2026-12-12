@@ -34,7 +34,8 @@ def test_view_html_assembles_static():
 
     html = view_html()
     assert "MyServer" in html
-    assert "ms-glow ms-glow-a" in html
+    assert "ms-glow" not in html
+    assert 'id="brand-version"' in html
     # CSS/JS 已内联（占位符消失）
     assert "/*__I18N_JS__*/" not in html
     assert "/*__APP_CSS__*/" not in html

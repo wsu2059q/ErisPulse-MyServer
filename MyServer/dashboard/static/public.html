@@ -3,9 +3,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0b1322">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#f5f6f8">
 <title>Server Status</title>
+<script>
+/* 主题跟随宿主 Dashboard（localStorage ep_theme），auto / 未设置时用系统偏好 */
+(function () {
+  function resolve() {
+    var theme = null;
+    try { theme = localStorage.getItem("ep_theme"); } catch (e) { /* ignore */ }
+    if (!theme || theme === "auto") {
+      theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
+  }
+  resolve();
+  window.addEventListener("storage", function (event) {
+    if (event.key === "ep_theme") resolve();
+  });
+})();
+</script>
 <script>
 /*__I18N_JS__*/
 </script>
@@ -13,9 +29,7 @@
 /*__PUBLIC_CSS__*/
 </style>
 </head>
-<body style="background:#0b1322">
-<div class="glow glow-a"></div>
-<div class="glow glow-b"></div>
+<body>
 
 <header class="hero">
   <div class="hero-label">MYSERVER · STATUS</div>

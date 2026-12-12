@@ -12,7 +12,7 @@
   const API = "api/";
   const $ = (id) => document.getElementById(id);
 
-  const state = { machines: [], term: "", files: "", mon: "" };
+  const state = { machines: [], term: "", files: "", mon: "", localName: "local", monPoints: [], monMetric: "cpu_percent" };
 
   function headers() {
     return { "Authorization": "Bearer " + TOKEN, "Content-Type": "application/json" };
@@ -25,9 +25,30 @@
     return data;
   }
 
+  function machineLabel(machine) {
+    return machine && machine.virtual ? t("ms_local_target", "本机") : (machine ? machine.name : "");
+  }
+
+  function displayName(name) {
+    return state.localName && name === state.localName ? t("ms_local_target", "本机") : name;
+  }
+
+  function applyVersion(version) {
+    const node = $("brand-version");
+    if (node && version) node.textContent = "v" + version;
+  }
+
   function fmtTime(ts) {
     if (!ts) return "–";
     return new Date(ts * 1000).toLocaleString();
+  }
+
+  function metricsSummary(metrics) {
+    const parts = [];
+    if (metrics.cpu_percent != null) parts.push("CPU " + Math.round(metrics.cpu_percent) + "%");
+    if (metrics.mem_percent != null) parts.push("MEM " + Math.round(metrics.mem_percent) + "%");
+    if (metrics.disk_percent != null) parts.push("DISK " + Math.round(metrics.disk_percent) + "%");
+    return parts.join(" · ");
   }
 
   function fmtSize(n) {
@@ -83,7 +104,11 @@
   });
   const monMachine = MS.select({
     placeholder: t("ms_pick_machine", "选择机器"), minWidth: 160,
-    onChange: (value) => { state.mon = value; },
+    onChange: (value) => {
+      state.mon = value;
+      renderMonGrid();
+      loadMonitor().catch((e) => toast(t("ms_load_failed", "加载失败：") + e.message));
+    },
   });
   const monMetric = MS.select({
     minWidth: 130,
@@ -176,43 +201,50 @@
     const metrics = machine.metrics || {};
     const status = machine.status || {};
     const dot = el("span", { class: "ms-dot " + (machine.online ? "ms-dot-on" : "ms-dot-off") });
+    const headRight = el("span", { class: "ms-machine-head-right" });
+    if (machine.virtual) {
+      headRight.appendChild(MS.badge("ok", t("ms_local_target", "本机")));
+    } else {
+      const badge = expiryBadge(machine);
+      if (badge) headRight.appendChild(badge);
+      const full = `${machine.username || ""}${machine.username ? "@" : ""}${machine.ip || ""}`;
+      const meta = el("span", {
+        class: "ms-machine-meta ms-host-toggle",
+        title: t("ms_toggle_host", "点击显示 / 隐藏地址"),
+        onclick: () => {
+          meta.dataset.revealed = meta.dataset.revealed === "1" ? "0" : "1";
+          renderMeta();
+        },
+      });
+      function renderMeta() {
+        clear(meta);
+        const revealed = meta.dataset.revealed === "1";
+        meta.append(document.createTextNode(revealed ? full : maskHostText(full)));
+        if (machine.group) meta.append(document.createTextNode(" · " + machine.group));
+      }
+      renderMeta();
+      headRight.appendChild(meta);
+    }
     const actions = el("div", { class: "ms-machine-actions" },
       el("button", { class: "ms-btn", type: "button", onclick: () => openTerminalFor(machine.name) }, t("ms_card_term", "终端")),
       el("button", { class: "ms-btn", type: "button", onclick: () => openExec(machine.name) }, t("ms_card_exec", "执行命令")),
-      el("button", { class: "ms-btn", type: "button", onclick: () => openMachineModal(machine.name) }, t("ms_card_edit", "编辑")),
-      el("button", {
-        class: "ms-btn ms-btn-danger", type: "button",
-        onclick: () => removeMachine(machine.name),
-      }, t("ms_card_delete", "删除")),
     );
+    if (!machine.virtual) {
+      actions.append(
+        el("button", { class: "ms-btn", type: "button", onclick: () => openMachineModal(machine.name) }, t("ms_card_edit", "编辑")),
+        el("button", {
+          class: "ms-btn ms-btn-danger", type: "button",
+          onclick: () => removeMachine(machine.name),
+        }, t("ms_card_delete", "删除")),
+      );
+    }
     return el("div", { class: "ms-card ms-machine" },
       el("div", { class: "ms-machine-head" },
-        el("span", { class: "ms-machine-name" }, dot, machine.name),
-        el("span", { class: "ms-machine-head-right" },
-          expiryBadge(machine),
-          (() => {
-            const full = `${machine.username || ""}${machine.username ? "@" : ""}${machine.ip || ""}`;
-          const meta = el("span", {
-            class: "ms-machine-meta ms-host-toggle",
-            title: t("ms_toggle_host", "点击显示 / 隐藏地址"),
-            onclick: () => {
-              meta.dataset.revealed = meta.dataset.revealed === "1" ? "0" : "1";
-              renderMeta();
-            },
-          });
-          function renderMeta() {
-            clear(meta);
-            const revealed = meta.dataset.revealed === "1";
-            meta.append(document.createTextNode(revealed ? full : maskHostText(full)));
-            if (machine.group) meta.append(document.createTextNode(" · " + machine.group));
-          }
-          renderMeta();
-          return meta;
-        })(),
-        ),
+        el("span", { class: "ms-machine-name" }, dot, machineLabel(machine)),
+        headRight,
       ),
       el("div", { class: "ms-machine-summary" },
-        machine.online ? (machine.summary || "") : (status.error || t("ms_card_offline", "离线"))),
+        machine.online ? (machine.summary || metricsSummary(metrics) || "") : (status.error || t("ms_card_offline", "离线"))),
       specsLine(machine) ? el("div", { class: "ms-machine-specs" }, specsLine(machine)) : null,
       notes(machine) ? el("div", { class: "ms-machine-specs" }, t("ms_notes_prefix", "备注：") + notes(machine)) : null,
       el("div", { class: "ms-machine-metrics" },
@@ -251,7 +283,7 @@
   function machineOptions() {
     return state.machines.map((machine) => ({
       value: machine.name,
-      label: machine.name + (machine.online ? "" : t("ms_offline_suffix", "（离线）")),
+      label: machineLabel(machine) + (machine.online ? "" : t("ms_offline_suffix", "（离线）")),
     }));
   }
 
@@ -269,6 +301,8 @@
   async function loadOverview() {
     const data = await api("overview");
     state.machines = data.machines || [];
+    state.localName = data.local_name || "local";
+    applyVersion(data.version);
     renderStats(data.stats, data.pending_confirms);
     renderMachines(state.machines);
     renderAlerts(data.alerts || []);
@@ -327,6 +361,7 @@
       const data = await api("machines");
       machine = (data.machines || []).find((item) => item.name === name) || null;
     }
+    if (machine && machine.virtual) return;
     const { form, fields, auth } = machineForm(machine);
     const modal = MS.modal({
       title: machine ? t("ms_edit_machine_title", "编辑机器：") + machine.name : t("ms_machine_modal_add", "添加机器"),
@@ -666,19 +701,30 @@
         columns: [
           {
             label: t("ms_col_name", "名称"),
+            className: "ms-cell-wrap",
             render: (row) => el("span", {
               class: row.entry.is_dir ? "ms-dir" : "",
+              title: row.entry.name,
               onclick: row.entry.is_dir ? () => {
                 $("files-path").value = row.path;
                 loadFiles();
               } : null,
-            }, (row.entry.is_dir ? "📁 " : "📄 ") + row.entry.name),
+            }, row.entry.name),
           },
-          { label: t("ms_col_type", "类型"), render: (row) => (row.entry.is_dir ? t("ms_type_dir", "目录") : t("ms_type_file", "文件")) },
-          { label: t("ms_col_size", "大小"), render: (row) => (row.entry.is_dir ? "–" : fmtSize(row.entry.size)) },
-          { label: t("ms_col_mtime", "修改时间"), render: (row) => fmtTime(row.entry.mtime) },
           {
-            label: t("ms_col_ops", "操作"),
+            label: t("ms_col_type", "类型"), className: "ms-cell-nowrap", width: "80px",
+            render: (row) => (row.entry.is_dir ? t("ms_type_dir", "目录") : t("ms_type_file", "文件")),
+          },
+          {
+            label: t("ms_col_size", "大小"), className: "ms-cell-nowrap", width: "100px",
+            render: (row) => (row.entry.is_dir ? "–" : fmtSize(row.entry.size)),
+          },
+          {
+            label: t("ms_col_mtime", "修改时间"), className: "ms-cell-nowrap", width: "170px",
+            render: (row) => fmtTime(row.entry.mtime),
+          },
+          {
+            label: t("ms_col_ops", "操作"), className: "ms-cell-nowrap", width: "240px",
             render: (row) => {
               const buttons = [];
               if (!row.entry.is_dir) {
@@ -890,10 +936,45 @@
 
   /* ---------- 监控总览 ---------- */
 
+  function metricLabels() {
+    return {
+      cpu_percent: "CPU %",
+      mem_percent: t("ms_metric_mem", "内存 %"),
+      disk_percent: t("ms_metric_disk", "磁盘 %"),
+      load1: t("ms_metric_load", "负载 load1"),
+      net_rx_rate: t("ms_metric_rx", "下行 KB/s"),
+      net_tx_rate: t("ms_metric_tx", "上行 KB/s"),
+      tcp_conns: t("ms_metric_tcp", "TCP 连接数"),
+      online: t("ms_metric_online_hist", "在线历史"),
+    };
+  }
+
+  function formatMetric(metric, value) {
+    if (value === null || value === undefined) return "–";
+    if (metric === "cpu_percent" || metric === "mem_percent" || metric === "disk_percent") {
+      return Math.round(value) + "%";
+    }
+    if (metric === "net_rx_rate" || metric === "net_tx_rate") return value.toFixed(1) + " KB/s";
+    if (metric === "load1") return value.toFixed(2);
+    if (metric === "tcp_conns") return String(Math.round(value));
+    if (metric === "online") return value >= 0.5 ? t("ms_stat_online", "在线") : t("ms_card_offline", "离线");
+    return String(Math.round(value));
+  }
+
+  function formatMetricValue(metric, value) {
+    if (value === null || value === undefined || Number.isNaN(value)) return "–";
+    if (metric === "cpu_percent" || metric === "mem_percent" || metric === "disk_percent") {
+      return Math.round(value) + "%";
+    }
+    if (metric === "load1") return value.toFixed(2);
+    if (metric === "tcp_conns") return String(Math.round(value));
+    return value.toFixed(1);
+  }
+
   function renderMonGrid() {
     const grid = clear($("mon-grid"));
     if (!state.machines.length) {
-      grid.appendChild(MS.empty(t("ms_mon_empty", "还没有机器。"), t("ms_add_machine", "＋ 添加机器"), () => openMachineModal("")));
+      grid.appendChild(MS.empty(t("ms_mon_empty", "暂无机器"), t("ms_add_machine", "＋ 添加机器"), () => openMachineModal("")));
       return;
     }
     for (const machine of state.machines) {
@@ -904,16 +985,16 @@
         onclick: () => {
           state.mon = machine.name;
           monMachine.setValue(machine.name, true);
-          state.mon = machine.name;
           renderMonGrid();
-          loadMonitor();
+          loadMonitor().catch((e) => toast(t("ms_load_failed", "加载失败：") + e.message));
         },
       },
         el("div", { class: "ms-machine-head" },
           el("span", { class: "ms-machine-name" },
             el("span", { class: "ms-dot " + (machine.online ? "ms-dot-on" : "ms-dot-off") }),
-            machine.name),
-          el("span", { class: "ms-machine-meta" }, machine.online ? t("ms_stat_online", "在线") : t("ms_card_offline", "离线")),
+            machineLabel(machine)),
+          el("span", { class: "ms-machine-meta" },
+            machine.online ? t("ms_stat_online", "在线") : t("ms_card_offline", "离线")),
         ),
         el("div", { class: "ms-machine-metrics" },
           el("div", { class: "ms-metric" }, "CPU", el("b", null, pct(metrics.cpu_percent))),
@@ -927,70 +1008,164 @@
     }
   }
 
+  function setChartOverlay(message, withAction) {
+    const overlay = clear($("mon-chart-overlay"));
+    if (!message) {
+      overlay.hidden = true;
+      return;
+    }
+    overlay.hidden = false;
+    overlay.appendChild(el("div", null, message));
+    if (withAction) {
+      overlay.appendChild(el("button", {
+        class: "ms-btn", type: "button", onclick: () => refreshMonitor(),
+      }, t("ms_check_now", "立即检测")));
+    }
+  }
+
+  function updateChartMeta(points, metric) {
+    const valueNode = $("mon-chart-value");
+    const metaNode = $("mon-chart-meta");
+    if (!points || !points.length) {
+      valueNode.textContent = "";
+      metaNode.textContent = "";
+      return;
+    }
+    const last = points[points.length - 1];
+    valueNode.textContent = formatMetric(metric, last[0]);
+    metaNode.textContent = fmtTime(last[1]);
+  }
+
   async function loadMonitor() {
     if (!state.machines.length) await loadOverview();
     renderMonGrid();
     const machine = state.mon;
-    if (!machine) return;
     const metric = monMetric.value;
+    state.monMetric = metric;
+    const titleNode = $("mon-chart-title");
+    if (!machine) {
+      titleNode.textContent = "";
+      updateChartMeta([], metric);
+      drawChart($("mon-chart"), []);
+      setChartOverlay(t("ms_mon_empty", "暂无机器"));
+      return;
+    }
+    titleNode.textContent = displayName(machine) + " · " + metricLabels()[metric];
+    setChartOverlay(t("ms_loading", "加载中…"));
     const hours = parseInt(monHours.value) || 24;
-    const data = await api(`metrics?machine=${encodeURIComponent(machine)}&metric=${encodeURIComponent(metric)}&hours=${hours}`);
-    drawChart($("mon-chart"), data.points || []);
+    try {
+      const data = await api(`metrics?machine=${encodeURIComponent(machine)}&metric=${encodeURIComponent(metric)}&hours=${hours}`);
+      state.monPoints = data.points || [];
+      updateChartMeta(state.monPoints, metric);
+      drawChart($("mon-chart"), state.monPoints);
+      setChartOverlay(state.monPoints.length ? "" : t("ms_chart_empty", "暂无历史数据"), !state.monPoints.length);
+    } catch (e) {
+      state.monPoints = [];
+      updateChartMeta([], metric);
+      drawChart($("mon-chart"), []);
+      setChartOverlay(e.message, true);
+    }
   }
 
   async function refreshMonitor() {
+    if (!state.mon) return;
+    setChartOverlay(t("ms_loading", "加载中…"));
     try {
       await api("check/" + encodeURIComponent(state.mon), { method: "POST" });
-    } catch (e) { /* 检测失败仍尝试绘制已有历史 */ }
-    await loadMonitor();
+    } catch (e) { /* 检测失败仍展示已有历史 */ }
+    try {
+      await loadMonitor();
+      await loadOverview();
+    } catch (e) {
+      toast(t("ms_load_failed", "加载失败：") + e.message);
+    }
+  }
+
+  function tokenColor(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function withAlpha(color, alpha) {
+    const hex = String(color || "").replace("#", "");
+    if (hex.length === 3) {
+      const r = parseInt(hex[0] + hex[0], 16);
+      const g = parseInt(hex[1] + hex[1], 16);
+      const b = parseInt(hex[2] + hex[2], 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    if (hex.length === 6) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    return color;
   }
 
   function drawChart(canvas, points) {
     const ctx = canvas.getContext("2d");
-    const W = canvas.width;
-    const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = "rgba(255,255,255,0.03)";
-    ctx.fillRect(0, 0, W, H);
+    const rect = canvas.getBoundingClientRect();
+    const cssWidth = Math.max(320, Math.round(rect.width || 1100));
+    const cssHeight = Math.max(200, Math.round(rect.height || 300));
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!points.length) {
-      ctx.fillStyle = "#7c9cc4";
-      ctx.font = "14px Inter, sans-serif";
-      ctx.fillText(t("ms_chart_empty", "点「检测」立即采集一次；之后随监控轮自动积累成曲线"), 24, H / 2);
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
       return;
     }
-    if (points.length === 1) {
-      const p = points[0];
-      ctx.fillStyle = "#e4b863";
-      ctx.beginPath();
-      ctx.arc(60, H / 2, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#7c9cc4";
-      ctx.font = "14px Inter, sans-serif";
-      ctx.fillText(tf("ms_chart_single", "当前值 {v}（{time}）— 积累多点后成曲线",
-        { v: p[0], time: new Date(p[1] * 1000).toLocaleTimeString() }), 78, H / 2 + 5);
-      return;
-    }
+
+    const accent = tokenColor("--accent") || "#2563eb";
+    const grid = tokenColor("--border") || "#dfe3e9";
+    const dim = tokenColor("--text-dim") || "#5c6675";
+    const surface = tokenColor("--surface") || "#ffffff";
+    const W = cssWidth;
+    const H = cssHeight;
+    const pad = { left: 48, right: 16, top: 14, bottom: 28 };
+    const metric = state.monMetric;
     const values = points.map((point) => point[0]);
-    const max = Math.max(...values, 1) * 1.15;
+    const max = Math.max(...values, 1);
     const min = Math.min(...values, 0);
+    const top = max + (max - min) * 0.15 || 1;
     const t0 = points[0][1];
     const t1 = points[points.length - 1][1] || t0 + 1;
-    const pad = 36;
-    const x = (t) => pad + ((t - t0) / (t1 - t0 || 1)) * (W - pad * 2);
-    const y = (v) => H - pad - ((v - min) / (max - min || 1)) * (H - pad * 2);
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    const x = (t) => pad.left + ((t - t0) / (t1 - t0 || 1)) * (W - pad.left - pad.right);
+    const y = (v) => H - pad.bottom - ((v - min) / (top - min || 1)) * (H - pad.top - pad.bottom);
+
+    ctx.fillStyle = surface;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = grid;
+    ctx.fillStyle = dim;
+    ctx.font = "11px system-ui, sans-serif";
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
-      const gy = pad + ((H - pad * 2) * i) / 4;
+      const gy = pad.top + ((H - pad.top - pad.bottom) * i) / 4;
       ctx.beginPath();
-      ctx.moveTo(pad, gy);
-      ctx.lineTo(W - pad, gy);
+      ctx.moveTo(pad.left, gy);
+      ctx.lineTo(W - pad.right, gy);
       ctx.stroke();
-      ctx.fillStyle = "#33517a";
-      ctx.font = "11px Inter, sans-serif";
-      ctx.fillText((max - ((max - min) * i) / 4).toFixed(1), 4, gy + 4);
+      ctx.fillText(formatMetricValue(metric, top - ((top - min) * i) / 4), 4, gy + 4);
     }
-    ctx.strokeStyle = "#e4b863";
+
+    const fmtShort = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    ctx.textAlign = "center";
+    ctx.fillText(fmtShort(t0), pad.left + 24, H - 8);
+    ctx.fillText(fmtShort(t1), W - pad.right - 24, H - 8);
+    if (t1 > t0) {
+      ctx.fillText(fmtShort((t0 + t1) / 2), (W - pad.left - pad.right) / 2 + pad.left, H - 8);
+    }
+    ctx.textAlign = "left";
+
+    if (points.length === 1) {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(x(points[0][1]), y(points[0][0]), 5, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 2;
     ctx.beginPath();
     points.forEach((point, index) => {
@@ -998,24 +1173,44 @@
       else ctx.moveTo(x(point[1]), y(point[0]));
     });
     ctx.stroke();
-    ctx.lineTo(x(t1), H - pad);
-    ctx.lineTo(x(t0), H - pad);
+    ctx.lineTo(x(t1), H - pad.bottom);
+    ctx.lineTo(x(t0), H - pad.bottom);
     ctx.closePath();
-    const gradient = ctx.createLinearGradient(0, 0, 0, H);
-    gradient.addColorStop(0, "rgba(228,184,99,0.18)");
-    gradient.addColorStop(1, "rgba(228,184,99,0)");
-    ctx.fillStyle = gradient;
+    ctx.fillStyle = withAlpha(accent, 0.12);
+    ctx.fill();
+
+    const last = points[points.length - 1];
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(x(last[1]), y(last[0]), 3.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  window.addEventListener("resize", () => {
+    if ($("tab-monitor").classList.contains("active")) {
+      drawChart($("mon-chart"), state.monPoints);
+    }
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key === "ep_theme") {
+      drawChart($("mon-chart"), state.monPoints);
+    }
+  });
+
   /* ---------- 审计 ---------- */
 
-  const auditMachine = MS.select({ placeholder: t("ms_audit_machine_all", "全部机器"), minWidth: 150 });
+  const auditMachine = MS.select({
+    placeholder: t("ms_audit_machine_all", "全部机器"), minWidth: 150,
+    onChange: () => loadAudit(),
+  });
   $("audit-machine").appendChild(auditMachine.el);
 
   async function loadAudit() {
     if (!state.machines.length) await loadOverview();
-    auditMachine.setOptions(machineOptions());
+    auditMachine.setOptions([
+      { value: "", label: t("ms_audit_machine_all", "全部机器") },
+      ...machineOptions(),
+    ], auditMachine.value || "");
     const machineFilter = auditMachine.value || "";
     const actionFilter = $("audit-action").value;
     let items = [];
@@ -1037,15 +1232,30 @@
     }
     const table = MS.table({
       columns: [
-        { label: t("ms_col_time", "时间"), render: (row) => fmtTime(row.ts), width: "160px" },
-        { label: t("ms_col_machine", "机器"), key: "machine" },
-        { label: t("ms_col_actor", "操作者"), key: "actor" },
-        { label: t("ms_col_action", "动作"), key: "action" },
-        { label: t("ms_col_detail", "内容"), render: (row) => String(row.detail || "").slice(0, 140) },
-        { label: t("ms_col_level", "级别"), render: (row) => MS.badge(row.level, row.level) },
+        {
+          label: t("ms_col_time", "时间"), className: "ms-cell-nowrap", width: "150px",
+          render: (row) => fmtTime(row.ts),
+        },
+        {
+          label: t("ms_col_machine", "机器"), className: "ms-cell-nowrap", width: "110px",
+          render: (row) => displayName(row.machine),
+        },
+        { label: t("ms_col_actor", "操作者"), key: "actor", className: "ms-cell-nowrap", width: "140px" },
+        { label: t("ms_col_action", "动作"), key: "action", className: "ms-cell-mono ms-cell-nowrap", width: "140px" },
+        {
+          label: t("ms_col_detail", "内容"),
+          render: (row) => {
+            const text = String(row.detail || "");
+            return el("span", { class: "ms-cell-clamp", title: text }, text);
+          },
+        },
+        {
+          label: t("ms_col_level", "级别"), className: "ms-cell-nowrap", width: "80px",
+          render: (row) => MS.badge(row.level, row.level),
+        },
       ],
       rows: items.slice(0, 120),
-      empty: t("ms_audit_empty", "暂无记录 —— 控制台、AI、聊天的一切操作都会出现在这里"),
+      empty: t("ms_audit_empty", "暂无记录"),
     });
     clear($("audit-table")).appendChild(table);
 
@@ -1056,10 +1266,16 @@
     } catch (e) { /* ignore */ }
     const alertTable = MS.table({
       columns: [
-        { label: t("ms_col_time", "时间"), render: (row) => fmtTime(row.timestamp), width: "160px" },
-        { label: t("ms_col_machine", "机器"), key: "machine_name" },
-        { label: t("ms_col_action", "动作"), key: "alert_type" },
-        { label: t("ms_col_detail", "内容"), key: "message" },
+        {
+          label: t("ms_col_time", "时间"), className: "ms-cell-nowrap", width: "150px",
+          render: (row) => fmtTime(row.timestamp),
+        },
+        {
+          label: t("ms_col_machine", "机器"), className: "ms-cell-nowrap", width: "110px",
+          render: (row) => displayName(row.machine_name),
+        },
+        { label: t("ms_col_action", "动作"), key: "alert_type", className: "ms-cell-mono ms-cell-nowrap", width: "150px" },
+        { label: t("ms_col_detail", "内容"), key: "message", className: "ms-cell-wrap" },
       ],
       rows: alerts,
       empty: t("ms_no_alerts", "暂无告警"),
@@ -1068,10 +1284,11 @@
   }
 
   $("audit-action").addEventListener("change", loadAudit);
+  $("btn-mon-check").addEventListener("click", () => refreshMonitor());
 
   /* ---------- 设置 ---------- */
 
-  const CFG_BOOL = ["prefer_tmux", "allow_paste_keys", "monitor_enabled",
+  const CFG_BOOL = ["prefer_tmux", "allow_paste_keys", "local_target_enabled", "monitor_enabled",
     "public_page", "public_show_host", "public_geo"];
 
   const SETTINGS_SECTIONS = [
@@ -1082,6 +1299,7 @@
         { key: "max_sessions", label: t("ms_s_max_sessions", "会话上限"), type: "number" },
         { key: "prefer_tmux", label: t("ms_s_prefer_tmux", "会话优先跑在远端 tmux（断线不丢）"), type: "switch" },
         { key: "allow_paste_keys", label: t("ms_s_paste_keys", "允许粘贴私钥内容"), type: "switch" },
+        { key: "local_target_enabled", label: t("ms_s_local_target", "本机目标（本地 shell）"), type: "switch" },
       ],
     },
     {
@@ -1189,6 +1407,7 @@
     try {
       await api("config", { method: "POST", body: JSON.stringify(body) });
       toast(t("ms_saved_effective", "已保存，立即生效"));
+      await loadOverview();
     } catch (e) {
       toast(t("ms_save_failed", "保存失败：") + e.message);
     } finally {
@@ -1205,7 +1424,7 @@
       item.classList.add("active");
       $("tab-" + item.dataset.tab).classList.add("active");
       if (item.dataset.tab === "audit") loadAudit();
-      if (item.dataset.tab === "monitor") refreshMonitor();
+      if (item.dataset.tab === "monitor") loadMonitor().catch((e) => toast(t("ms_load_failed", "加载失败：") + e.message));
       if (item.dataset.tab === "overview") loadOverview();
       if (item.dataset.tab === "settings") loadSettings();
       if (item.dataset.tab === "files") loadFiles();

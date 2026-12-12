@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const MS = { version: "2.0.0" };
+  const MS = {};
   const _t = (key, fallback) =>
     (window.MSI18N ? window.MSI18N.t(key, fallback) : fallback);
 
@@ -293,8 +293,9 @@
     const thead = el("thead");
     const headRow = el("tr");
     for (const column of columns) {
-      headRow.appendChild(el("th", column.width ? { style: { width: column.width } } : null,
-        column.label || ""));
+      const headAttrs = column.headClassName ? { class: column.headClassName } : {};
+      const attrs = Object.assign({}, headAttrs, column.width ? { style: { width: column.width } } : null);
+      headRow.appendChild(el("th", Object.keys(attrs).length ? attrs : null, column.label || ""));
     }
     thead.appendChild(headRow);
     const tbody = el("tbody");
@@ -310,6 +311,7 @@
           const value = column.render ? column.render(row, index) : row[column.key];
           if (value instanceof Node) cell.appendChild(value);
           else cell.textContent = value === null || value === undefined ? "" : String(value);
+          if (column.titleKey) cell.title = row[column.titleKey] == null ? "" : String(row[column.titleKey]);
           tr.appendChild(cell);
         }
         if (rowClick) tr.addEventListener("click", () => rowClick(row, index));
@@ -317,7 +319,7 @@
       });
     }
     table.append(thead, tbody);
-    return table;
+    return el("div", { class: "ms-table-scroll" }, table);
   };
 
   /* ---------- 小组件 ---------- */

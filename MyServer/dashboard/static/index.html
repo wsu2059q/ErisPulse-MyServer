@@ -3,9 +3,33 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0b1322">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#f5f6f8">
 <title>MyServer</title>
+<script>
+/* 主题跟随宿主 Dashboard（localStorage ep_theme），auto / 未设置时用系统偏好 */
+(function () {
+  function resolve() {
+    var theme = null;
+    try { theme = localStorage.getItem("ep_theme"); } catch (e) { /* ignore */ }
+    if (!theme || theme === "auto") {
+      theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
+  }
+  resolve();
+  window.addEventListener("storage", function (event) {
+    if (event.key === "ep_theme") resolve();
+  });
+  try {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
+      var theme = null;
+      try { theme = localStorage.getItem("ep_theme"); } catch (e) { /* ignore */ }
+      if (!theme || theme === "auto") resolve();
+    });
+  } catch (e) { /* 老浏览器无 addEventListener */ }
+  window.MS_RESOLVE_THEME = resolve;
+})();
+</script>
 <script>
 /*__I18N_JS__*/
 </script>
@@ -16,14 +40,11 @@
 /*__APP_CSS__*/
 </style>
 </head>
-<body style="background:#0b1322">
-<div class="ms-glow ms-glow-a"></div>
-<div class="ms-glow ms-glow-b"></div>
-
+<body>
 <div class="ms-shell">
   <aside class="ms-sidebar">
     <div class="ms-brand">MyServer</div>
-    <div class="ms-brand-ver" id="brand-version">v__MS_VERSION__</div>
+    <div class="ms-brand-ver" id="brand-version"></div>
     <nav class="ms-nav">
       <a class="ms-nav-item active" data-tab="overview">
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -61,9 +82,7 @@
     <!-- 概览 -->
     <section id="tab-overview" class="ms-tab active">
       <header class="ms-page-head">
-        <div>
-          <h1 class="ms-page-title" data-i18n="ms_nav_overview">概览</h1>
-        </div>
+        <h1 class="ms-page-title" data-i18n="ms_nav_overview">概览</h1>
         <div class="ms-toolbar">
           <button class="ms-btn" id="btn-refresh" data-i18n="ms_refresh">刷新</button>
           <button class="ms-btn ms-btn-primary" id="btn-add-machine" data-i18n="ms_add_machine">＋ 添加机器</button>
@@ -79,9 +98,7 @@
     <!-- 终端 -->
     <section id="tab-terminal" class="ms-tab">
       <header class="ms-page-head">
-        <div>
-          <h1 class="ms-page-title" data-i18n="ms_nav_terminal">终端</h1>
-        </div>
+        <h1 class="ms-page-title" data-i18n="ms_nav_terminal">终端</h1>
         <div class="ms-toolbar">
           <span id="term-machine"></span>
           <span id="term-session-host"></span>
@@ -106,9 +123,7 @@
     <!-- 文件 -->
     <section id="tab-files" class="ms-tab">
       <header class="ms-page-head">
-        <div>
-          <h1 class="ms-page-title" data-i18n="ms_nav_files">文件</h1>
-        </div>
+        <h1 class="ms-page-title" data-i18n="ms_nav_files">文件</h1>
       </header>
       <div class="ms-card">
         <div class="ms-toolbar ms-toolbar-row">
@@ -127,28 +142,35 @@
     <!-- 监控 -->
     <section id="tab-monitor" class="ms-tab">
       <header class="ms-page-head">
-        <div>
-          <h1 class="ms-page-title" data-i18n="ms_nav_monitor">监控</h1>
-        </div>
+        <h1 class="ms-page-title" data-i18n="ms_nav_monitor">监控</h1>
         <div class="ms-toolbar">
           <span id="mon-machine"></span>
           <span id="mon-metric"></span>
           <span id="mon-hours"></span>
+          <button class="ms-btn ms-btn-primary" id="btn-mon-check" data-i18n="ms_check_now">立即检测</button>
         </div>
       </header>
       <div id="mon-grid" class="ms-card-grid"></div>
-      <h2 class="ms-section-title" data-i18n="ms_history_chart">历史曲线</h2>
       <div class="ms-card ms-chart-card">
-        <canvas id="mon-chart" width="1100" height="320"></canvas>
+        <div class="ms-chart-head">
+          <h2 class="ms-section-title" data-i18n="ms_history_chart">历史曲线</h2>
+          <div class="ms-chart-meta">
+            <span id="mon-chart-title"></span>
+            <span id="mon-chart-value"></span>
+            <span id="mon-chart-meta"></span>
+          </div>
+        </div>
+        <div class="ms-chart-body">
+          <canvas id="mon-chart" width="1100" height="320"></canvas>
+          <div id="mon-chart-overlay" class="ms-chart-overlay" hidden></div>
+        </div>
       </div>
     </section>
 
     <!-- 审计 -->
     <section id="tab-audit" class="ms-tab">
       <header class="ms-page-head">
-        <div>
-          <h1 class="ms-page-title" data-i18n="ms_nav_audit">审计</h1>
-        </div>
+        <h1 class="ms-page-title" data-i18n="ms_nav_audit">审计</h1>
         <div class="ms-toolbar">
           <span id="audit-machine"></span>
           <select id="audit-action" class="ms-input ms-input-select">
@@ -175,9 +197,7 @@
     <!-- 设置 -->
     <section id="tab-settings" class="ms-tab">
       <header class="ms-page-head">
-        <div>
-          <h1 class="ms-page-title" data-i18n="ms_nav_settings">设置</h1>
-        </div>
+        <h1 class="ms-page-title" data-i18n="ms_nav_settings">设置</h1>
         <button class="ms-btn ms-btn-primary" id="btn-cfg-save" data-i18n="ms_save">保存</button>
       </header>
       <div id="settings-form" class="ms-settings"></div>
