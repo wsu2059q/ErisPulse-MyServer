@@ -11,6 +11,8 @@ import asyncio
 import datetime
 import time
 
+from .local import LOCAL_TARGET_NAME
+
 MACHINE_PREFIX = "mjj:machine:"
 MACHINE_LIST_KEY = "mjj:machines"
 STATUS_PREFIX = "mjj:status:"
@@ -52,10 +54,42 @@ class Fleet:
         self._warm = False
         self._machines: dict[str, dict] = {}
         self._statuses: dict[str, dict] = {}
+        self._virtual: dict[str, dict] = {}
         self._names_cache: list[str] = []
 # 待落库写操作：key -> 值（None 表示删除）；单 flusher 顺序应用，避免乱序覆盖
         self._pending: dict[str, dict | None] = {}
         self._flush_task = None
+
+    # ---------- 虚拟目标（不落存储） ----------
+
+    def set_virtual(self, machine: dict) -> None:
+        """
+        挂载虚拟机器（本机目标）；同名虚拟项覆盖。
+
+        :param machine: [dict] 机器字典，需含 name
+        """
+        name = str(machine.get("name") or "").strip()
+        if not name:
+            return
+        self._virtual[name] = dict(machine)
+
+    def clear_virtual(self, name: str) -> None:
+        """
+        移除虚拟机器及其内存状态。
+
+        :param name: [str] 机器名
+        """
+        self._virtual.pop(str(name or ""), None)
+        self._statuses.pop(str(name or ""), None)
+
+    def is_virtual(self, name: str) -> bool:
+        """
+        是否虚拟机器。
+
+        :param name: [str] 机器名
+        :return: [bool] 虚拟标记
+        """
+        return str(name or "") in self._virtual
 
     async def awarm(self) -> None:
         """启动预热：异步读入机器表与状态表；之后同步读一律走内存。"""
@@ -137,7 +171,7 @@ class Fleet:
         :return: [bool] 是否成功
         """
         name = str(machine.get("name") or "").strip()
-        if not name:
+        if not name or name == LOCAL_TARGET_NAME:
             return False
         machine["name"] = name
         machine["updated_at"] = time.time()
@@ -152,7 +186,7 @@ class Fleet:
             return True
         try:
             self.storage.set(f"{MACHINE_PREFIX}{name}", machine)
-            names = self._names()
+            names = [n for n in self._names() if n not in self._virtual]
             if name not in names:
                 names.append(name)
                 self.storage.set(MACHINE_LIST_KEY, names)
@@ -167,6 +201,8 @@ class Fleet:
         :param name: [str] 机器名
         :return: [dict | None] 机器字典，不存在返回 None
         """
+        if name in self._virtual:
+            return dict(self._virtual[name])
         if self._warm:
             data = self._machines.get(name)
             return dict(data) if isinstance(data, dict) else None
@@ -183,6 +219,8 @@ class Fleet:
         :param name: [str] 机器名
         :return: [bool] 是否删除了机器
         """
+        if name in self._virtual:
+            return False
         if self.get(name) is None:
             return False
         if self._warm:
@@ -197,7 +235,7 @@ class Fleet:
         try:
             self.storage.delete(f"{MACHINE_PREFIX}{name}")
             self.storage.delete(f"{STATUS_PREFIX}{name}")
-            names = self._names()
+            names = [n for n in self._names() if n not in self._virtual]
             if name in names:
                 names.remove(name)
                 self.storage.set(MACHINE_LIST_KEY, names)
@@ -252,6 +290,8 @@ class Fleet:
         """
         result: dict[str, list[str]] = {}
         for machine in self.all():
+            if machine.get("virtual"):
+                continue
             group = str(machine.get("group") or "default")
             result.setdefault(group, []).append(machine["name"])
         return result
@@ -282,6 +322,9 @@ class Fleet:
         :param status: [dict] 含 online 与指标
         """
         status["checked_at"] = time.time()
+        if name in self._virtual:
+            self._statuses[name] = dict(status)
+            return
         if self._warm:
             self._statuses[name] = dict(status)
             self._persist(f"{STATUS_PREFIX}{name}", dict(status))
@@ -298,7 +341,7 @@ class Fleet:
         :param name: [str] 机器名
         :return: [dict] 状态字典，无记录返回空字典
         """
-        if self._warm:
+        if name in self._virtual or self._warm:
             data = self._statuses.get(name, {})
             return dict(data) if isinstance(data, dict) else {}
         try:
@@ -318,11 +361,17 @@ class Fleet:
         return {"total": len(machines), "online": online, "offline": len(machines) - online}
 
     def _names(self) -> list[str]:
-        """{!--< internal-use >!--} 机器名清单。"""
+        """{!--< internal-use >!--} 机器名清单（持久化 + 虚拟）。"""
+        names: list[str] = []
         if self._warm:
-            return list(self._names_cache)
-        try:
-            data = self.storage.get(MACHINE_LIST_KEY, []) if self.storage else []
-        except Exception:
-            data = []
-        return data if isinstance(data, list) else []
+            names = list(self._names_cache)
+        else:
+            try:
+                data = self.storage.get(MACHINE_LIST_KEY, []) if self.storage else []
+            except Exception:
+                data = []
+            names = list(data) if isinstance(data, list) else []
+        for name in self._virtual:
+            if name not in names:
+                names.append(name)
+        return names

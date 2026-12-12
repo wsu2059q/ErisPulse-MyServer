@@ -156,8 +156,9 @@ class SessionManager:
                 f"tmux new -A -s {shlex.quote(session.tmux_name)}", timeout=15)
         else:
             try:
-                session.local_process = await client._conn.create_process(
-                    term_type="xterm", term_size=(120, 30))
+                command = client.interactive_command() if hasattr(client, "interactive_command") else ""
+                session.local_process = await client.create_process(
+                    command, term_type="xterm", term_size=(120, 30))
             except Exception:
                 session.local_process = None
         self._sessions[key] = session

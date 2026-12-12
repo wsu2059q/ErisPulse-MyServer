@@ -33,6 +33,8 @@ class ServerOps:
         if machine is None:
             return {"ok": False, "error": texts.t("machine_not_found",
                                                   name=machine_name, names=", ".join(self.main.fleet.names()))}
+        if machine.get("virtual") and not str(actor or "").startswith("dashboard"):
+            return {"ok": False, "error": texts.t("local_dashboard_only")}
         command = str(command or "").strip()
         if not command:
             return {"ok": False, "error": "empty command"}

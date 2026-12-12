@@ -16,7 +16,8 @@ except Exception:  # pragma: no cover - 测试环境兜底
     Request = WebSocket = WebSocketDisconnect = object  # type: ignore[assignment, misc]
     HTMLResponse = JSONResponse = Response = None  # type: ignore[assignment, misc]
 
-from .. import texts
+from .. import __version__, texts
+from ..local import LOCAL_TARGET_NAME
 from .page import public_html, view_html
 
 VIEW_ID = "MyServer"
@@ -263,6 +264,8 @@ class DashboardIntegration:
         show = lambda key: key in fields  # noqa: E731
         machines = []
         for m in self.main.fleet.all():
+            if m.get("virtual"):
+                continue
             cached = self.main.fleet.status(m["name"])
             metrics = cached.get("metrics") or {}
             from ..ssh import summary_line as _summary_line
@@ -374,6 +377,8 @@ class DashboardIntegration:
             m["status"] = {"error": cached.get("error", "")}
             m["specs"] = cached.get("specs") or m.get("specs") or {}
         return {
+            "version": __version__,
+            "local_name": LOCAL_TARGET_NAME,
             "stats": stats,
             "machines": machines,
             "alerts": await self.main.monitor.arecent_alerts(10),
@@ -419,6 +424,8 @@ class DashboardIntegration:
         machine = _machine_from_body(body)
         if machine is None:
             return JSONResponse({"error": "name/ip/username required"}, status_code=400)
+        if machine["name"] == LOCAL_TARGET_NAME:
+            return JSONResponse({"error": "name reserved"}, status_code=400)
         if self.main.fleet.get(machine["name"]) is not None:
             return JSONResponse({"error": f"name taken: {machine['name']}"}, status_code=409)
         self.main.fleet.save(machine)
@@ -435,6 +442,8 @@ class DashboardIntegration:
         current = self.main.fleet.get(name)
         if current is None:
             return JSONResponse({"error": "machine not found"}, status_code=404)
+        if current.get("virtual"):
+            return JSONResponse({"error": "name reserved"}, status_code=400)
         body = await _json(request)
         updates = _machine_from_body(body, base=current)
         if updates is None:
@@ -446,6 +455,8 @@ class DashboardIntegration:
     async def _api_machine_delete(self, request):
         """{!--< internal-use >!--} 删除机器。"""
         name = request.path_params.get("name", "")
+        if self.main.fleet.is_virtual(name):
+            return JSONResponse({"error": "name reserved"}, status_code=400)
         removed = self.main.fleet.delete(name)
         return {"ok": removed}
 
@@ -641,7 +652,8 @@ class DashboardIntegration:
     # 控制台可编辑的字段白名单（类型在 _coerce_config_value 里收口）
     CONFIG_FIELDS: dict[str, type] = {
         "exec_timeout": int, "max_sessions": int, "allow_paste_keys": bool,
-        "prefer_tmux": bool, "check_interval": int, "monitor_enabled": bool,
+        "prefer_tmux": bool, "local_target_enabled": bool,
+        "check_interval": int, "monitor_enabled": bool,
         "alert_cooldown_min": int, "history_retention_days": int,
         "expiry_remind_days": int,
         "cpu_threshold": int, "mem_threshold": int, "disk_threshold": int,
@@ -685,6 +697,12 @@ class DashboardIntegration:
             setattr(cfg, key, value)
         self.main.sessions.max_sessions = max(1, int(cfg.max_sessions))
         self.main.sessions.prefer_tmux = bool(cfg.prefer_tmux)
+        if "local_target_enabled" in updates:
+            self.main.sync_local_target()
+            if not cfg.local_target_enabled:
+                for session in self.main.sessions.list(LOCAL_TARGET_NAME):
+                    await self.main.sessions.close(LOCAL_TARGET_NAME, session["name"])
+                await self.main.files_ops.close_machine(LOCAL_TARGET_NAME)
         self.main.audit.record("", "dashboard", "config_save",
                                ",".join(sorted(updates)))
         return {"ok": True, "updated": len(updates)}
@@ -728,45 +746,48 @@ class DashboardIntegration:
         read_task = None
         try:
             await client.connect()
-            probe = await client.exec_command("command -v tmux", timeout=5)
-            has_tmux = probe.get("exit_code") == 0
-            if not has_tmux:
-                # 询问是否安装（前端弹确认，默认安装；90 秒未答复按跳过）
-                await websocket.send_text(json.dumps({"mstype": "confirm"}, ensure_ascii=False))
-                decision = "skip"
-                try:
-                    while True:
-                        message = await asyncio.wait_for(websocket.receive_text(), timeout=90)
-                        if not message.startswith('{"mstype"'):
-                            continue
-                        if '"install_tmux"' in message:
-                            decision = "install"
-                            break
-                        if '"skip"' in message:
-                            break
-                except asyncio.TimeoutError:
-                    pass
-                if decision == "install":
-                    await websocket.send_text(json.dumps(
-                        {"mstype": "log", "text": texts.t("tmux_installing")}, ensure_ascii=False))
-                    install = await client.exec_command(INSTALL_TMUX_CMD, timeout=300)
-                    ok = install.get("exit_code") == 0
-                    tail = (install.get("stderr") or install.get("stdout") or "")[-400:]
-                    await websocket.send_text(json.dumps(
-                        {"mstype": "log",
-                         "text": texts.t("tmux_install_ok") if ok
-                         else texts.t("tmux_install_failed", error=tail)},
-                        ensure_ascii=False))
-                    probe = await client.exec_command("command -v tmux", timeout=5)
-                    has_tmux = probe.get("exit_code") == 0
-            if has_tmux:
-                # status off：隐藏 tmux 底部状态条
-                command = f"tmux new -A -s {shlex.quote(tmux_name)} \\; set-option status off"
+            if getattr(client, "channel", "ssh") == "local":
+                command = client.interactive_command()
             else:
-                command = "bash -l"
-                await websocket.send_text(json.dumps(
-                    {"mstype": "log", "text": texts.t("tmux_unavailable")}, ensure_ascii=False))
-            process = await client._conn.create_process(
+                probe = await client.exec_command("command -v tmux", timeout=5)
+                has_tmux = probe.get("exit_code") == 0
+                if not has_tmux:
+                    # 询问是否安装（前端弹确认，默认安装；90 秒未答复按跳过）
+                    await websocket.send_text(json.dumps({"mstype": "confirm"}, ensure_ascii=False))
+                    decision = "skip"
+                    try:
+                        while True:
+                            message = await asyncio.wait_for(websocket.receive_text(), timeout=90)
+                            if not message.startswith('{"mstype"'):
+                                continue
+                            if '"install_tmux"' in message:
+                                decision = "install"
+                                break
+                            if '"skip"' in message:
+                                break
+                    except asyncio.TimeoutError:
+                        pass
+                    if decision == "install":
+                        await websocket.send_text(json.dumps(
+                            {"mstype": "log", "text": texts.t("tmux_installing")}, ensure_ascii=False))
+                        install = await client.exec_command(INSTALL_TMUX_CMD, timeout=300)
+                        ok = install.get("exit_code") == 0
+                        tail = (install.get("stderr") or install.get("stdout") or "")[-400:]
+                        await websocket.send_text(json.dumps(
+                            {"mstype": "log",
+                             "text": texts.t("tmux_install_ok") if ok
+                             else texts.t("tmux_install_failed", error=tail)},
+                            ensure_ascii=False))
+                        probe = await client.exec_command("command -v tmux", timeout=5)
+                        has_tmux = probe.get("exit_code") == 0
+                if has_tmux:
+                    # status off：隐藏 tmux 底部状态条
+                    command = f"tmux new -A -s {shlex.quote(tmux_name)} \\; set-option status off"
+                else:
+                    command = "bash -l"
+                    await websocket.send_text(json.dumps(
+                        {"mstype": "log", "text": texts.t("tmux_unavailable")}, ensure_ascii=False))
+            process = await client.create_process(
                 command, term_type="xterm-256color", term_size=(120, 30))
 
             async def pump():

@@ -24,20 +24,19 @@ try:
 except ImportError:  # pragma: no cover
     ModuleLoadStrategy = None
 
-from . import texts
+from . import __version__, texts
 from .audit import AuditLog
 from .commands import register_commands
 from .Config import MyServerConfig
 from .files import FileOps
 from .fleet import Fleet
+from .local import LOCAL_CHANNEL, LOCAL_TARGET_NAME, LocalClient
 from .monitor import Monitor
 from .ops import ServerOps
 from .safety import ConfirmGate, grade
 from .service import EXTENSION_PROMPTS, ACCESS, SCHEMAS, SERVICES, ServiceMixin
 from .sessions import SessionManager
 from .ssh import SSHClient
-
-__version__ = "2.0.1"
 
 
 class _NullLogger:
@@ -50,7 +49,7 @@ class _NullLogger:
 
 
 class Main(BaseModule, ServiceMixin):
-    """MyServer 2.0 主模块。"""
+    """MyServer 主模块。"""
 
     ConfigClass = MyServerConfig
 
@@ -73,7 +72,7 @@ class Main(BaseModule, ServiceMixin):
     def get_meta():
         info = dict(
             name="MyServer",
-            description="ErisPulse 服务器管理模块 2.0：聊天平台里的 AI 原生机房 —— SSH 会话托管、舰队监控告警、危险命令确认",
+            description="ErisPulse 服务器管理模块：聊天平台里的 AI 原生机房 —— SSH 会话托管、舰队监控告警、危险命令确认、本机执行通道",
             version=__version__,
             group="工具",
             tags=["ssh", "server", "monitor", "terminal", "qvq"],
@@ -135,6 +134,7 @@ class Main(BaseModule, ServiceMixin):
             self.logger.debug(f"fleet warmup failed: {e}")
         self.sessions.max_sessions = max(1, int(self.cfg.max_sessions))
         self.sessions.prefer_tmux = bool(self.cfg.prefer_tmux)
+        self.sync_local_target()
         if bool(self.cfg.monitor_enabled):
             await self.monitor.setup()
             # 启动即补采一轮，概览/选择器不必等到第一个 Cron 周期才有在线状态
@@ -189,11 +189,13 @@ class Main(BaseModule, ServiceMixin):
 
     def make_client(self, machine: dict) -> SSHClient:
         """
-        按机器字典构造 SSH 客户端。
+        按机器字典构造执行通道：channel=local 走本机实现，其余 SSH。
 
         :param machine: [dict] 机器字典（含凭据）
-        :return: [SSHClient] 未连接的客户端
+        :return: [SSHClient | LocalClient] 未连接的通道客户端
         """
+        if str(machine.get("channel") or "") == LOCAL_CHANNEL:
+            return LocalClient(str(machine.get("name") or LOCAL_TARGET_NAME))
         auth_type = str(machine.get("auth_type") or "password")
         return SSHClient(
             host=str(machine.get("ip") or ""),
@@ -204,6 +206,28 @@ class Main(BaseModule, ServiceMixin):
             private_key=str(machine.get("private_key") or "") if auth_type == "key" else "",
             allow_paste_keys=bool(self.cfg.allow_paste_keys),
         )
+
+    def sync_local_target(self) -> bool:
+        """
+        按 local_target_enabled 挂载或移除本机目标（虚拟机器，不落存储）。
+
+        :return: [bool] 当前是否挂载
+        """
+        if bool(self.cfg.local_target_enabled):
+            self.fleet.set_virtual({
+                "name": LOCAL_TARGET_NAME,
+                "ip": "localhost",
+                "port": 0,
+                "username": "",
+                "auth_type": "local",
+                "channel": LOCAL_CHANNEL,
+                "group": "",
+                "notes": "",
+                "virtual": True,
+            })
+            return True
+        self.fleet.clear_virtual(LOCAL_TARGET_NAME)
+        return False
 
     def grade(self, command: str) -> dict:
         """

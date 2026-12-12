@@ -30,6 +30,8 @@ echo "{\"hostname\":\"$HOSTNAME\",\"os\":\"$OS\",\"kernel\":\"$KERNEL\",\"uptime
 
 
 class SSHClient:
+    channel = "ssh"
+
     def __init__(self, host: str, port: int = 22, username: str = "root",
                  password: str = "", key_path: str = "", private_key: str = "",
                  allow_paste_keys: bool = True):
@@ -87,6 +89,27 @@ class SSHClient:
     def connected(self) -> bool:
         """[bool] 当前是否已连接。"""
         return self._conn is not None
+
+    def interactive_command(self) -> str:
+        """远端登录 shell（空命令交给 SSH 通道默认 shell）。"""
+        return ""
+
+    async def create_process(self, command: str = "", term_type: str = "xterm",
+                             term_size: tuple = (120, 30)):
+        """
+        打开远端交互进程（WS 终端与会话降级共用）。
+
+        :param command: [str] 启动命令，空 = 远端默认登录 shell
+        :param term_type: [str] 终端类型
+        :param term_size: [tuple] 窗口 (cols, rows)
+        :return: asyncssh 进程对象（stdout/stdin/change_terminal_size/terminate）
+        """
+        if self._conn is None:
+            await self.connect()
+        kwargs = {"term_type": term_type, "term_size": term_size}
+        if command:
+            return await self._conn.create_process(command, **kwargs)
+        return await self._conn.create_process(**kwargs)
 
     async def exec_command(self, cmd: str, timeout: int = 30) -> dict:
         """

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from . import safety, texts
 from .fleet import days_until
+from .local import LOCAL_TARGET_NAME
 from .utils import mask_ip, truncate_output
 
 def _param(param_type: str, description: str) -> dict:
@@ -218,11 +219,12 @@ class ServiceMixin:
             expiry = str(m.get("expiry") or "").strip()
             items.append({
                 "name": m["name"],
-                "host": mask_ip(m.get("ip", "")),
+                "host": "" if m.get("virtual") else mask_ip(m.get("ip", "")),
                 "port": m.get("port", 22),
                 "username": m.get("username", ""),
                 "group": m.get("group", ""),
                 "tags": m.get("tags", []),
+                "virtual": bool(m.get("virtual")),
                 "online": bool(m.get("online")),
                 "summary": _summary(metrics) if metrics else "",
                 "specs": cached.get("specs") or m.get("specs") or {},
@@ -252,6 +254,8 @@ class ServiceMixin:
         }
         if not machine["name"] or not machine["ip"]:
             return {"ok": False, "error": "name and host are required"}
+        if machine["name"] == LOCAL_TARGET_NAME:
+            return {"ok": False, "error": f"name reserved: {LOCAL_TARGET_NAME}"}
         if machine["auth_type"] not in ("password", "key"):
             machine["auth_type"] = "password"
         if machine["auth_type"] == "password" and not machine["password"]:
@@ -288,6 +292,9 @@ class ServiceMixin:
 
     async def server_status(self, name: str = "", **_) -> dict:
         """单机实时状态。"""
+        machine = self.fleet.get(str(name or ""))
+        if machine is not None and machine.get("virtual"):
+            return {"ok": False, "error": texts.t("local_dashboard_only")}
         return await self.ops.status(str(name or ""))
 
     # ---- 执行（admin） ----
@@ -327,6 +334,8 @@ class ServiceMixin:
         if machine is None:
             return {"ok": False, "error": texts.t("machine_not_found",
                                                   name=machine_name, names=", ".join(self.fleet.names()))}
+        if machine.get("virtual") and action != "list":
+            return {"ok": False, "error": texts.t("local_dashboard_only")}
         if not session_name:
             return {"ok": False, "error": "session name required"}
 

@@ -7,8 +7,8 @@ DOMAIN = "MyServer"
 STRINGS: dict[str, dict[str, str]] = {
     # ---- 生命周期 ----
     "loaded": {
-        "zh-CN": "MyServer 2.0 已加载：{machines} 台机器，监控间隔 {interval} 秒",
-        "en": "MyServer 2.0 loaded: {machines} machine(s), monitor interval {interval}s",
+        "zh-CN": "MyServer 已加载：{machines} 台机器，监控间隔 {interval} 秒",
+        "en": "MyServer loaded: {machines} machine(s), monitor interval {interval}s",
     },
     "dashboard_registered": {
         "zh-CN": "Dashboard 控制台已注册（/MyServer/app）",
@@ -25,6 +25,15 @@ STRINGS: dict[str, dict[str, str]] = {
     "cron_existing": {
         "zh-CN": "已有监控定时任务，跳过重复注册",
         "en": "Existing monitor task found; registration skipped",
+    },
+    # ---- 本机目标 ----
+    "local_target_enabled": {
+        "zh-CN": "本机目标（本地 shell，不经 SSH；默认关闭）",
+        "en": "Local target (local shell, no SSH; off by default)",
+    },
+    "local_dashboard_only": {
+        "zh-CN": "本机目标仅在控制台可用",
+        "en": "Local target is dashboard-only",
     },
     # ---- 机器管理 ----
     "machine_added": {

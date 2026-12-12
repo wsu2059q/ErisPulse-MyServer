@@ -9,6 +9,7 @@ from __future__ import annotations
 from ErisPulse.Core.Event import command
 
 from . import texts
+from .local import LOCAL_TARGET_NAME
 from .ops import output_view
 from .utils import truncate_output
 
@@ -70,6 +71,9 @@ class Menu:
         lines = []
         for m in machines:
             dot = "🟢" if m.get("online") else "🔴"
+            if m.get("virtual"):
+                lines.append(f"{dot} {m['name']}（local shell）")
+                continue
             lines.append(f"{dot} {m['name']}（{m.get('username', '')}@{m.get('ip', '')}）")
         await event.reply("\n".join(lines))
 
@@ -169,6 +173,9 @@ class Menu:
         if self.main.fleet.get(machine["name"]) is not None:
             await event.reply(texts.t("machine_name_taken", name=machine["name"]))
             return
+        if machine["name"] == LOCAL_TARGET_NAME:
+            await event.reply(texts.t("machine_name_taken", name=machine["name"]))
+            return
         self.main.fleet.save(machine)
         ok, error = await self.main.test_connection(machine)
         await event.reply(texts.t("machine_added", name=machine["name"],
@@ -204,6 +211,9 @@ class Menu:
         if machine is None:
             await event.reply(texts.t("machine_not_found", name=machine_name,
                                       names=", ".join(names)))
+            return
+        if machine.get("virtual"):
+            await event.reply(texts.t("local_dashboard_only"))
             return
         await self._terminal(event, machine_name, machine)
 

@@ -41,6 +41,10 @@ class MyServerConfig(BaseConfig):
         default=True,
         metadata=_desc("prefer_tmux", "会话优先跑在远端 tmux 里（重启/断线不丢现场）；远端无 tmux 时自动降级本机 PTY", "exec", 5, "switch"),
     )
+    local_target_enabled: bool = field(
+        default=False,
+        metadata=_desc("local_target_enabled", "本机目标（本地 shell，不经 SSH；默认关闭）", "exec", 6, "switch"),
+    )
 
     # ---- 监控 ----
     check_interval: int = field(

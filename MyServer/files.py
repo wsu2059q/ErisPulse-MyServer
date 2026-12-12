@@ -25,7 +25,9 @@ class FileOps:
         :param machine_name: [str] 机器名
         :return: [tuple] (SSHClient, asyncio.Lock)
         """
-        machine = self._machine(machine_name)
+        machine = self.main.fleet.get(str(machine_name or ""))
+        if machine is None:
+            raise ValueError(f"machine not found: {machine_name}")
         entry = self._pool.get(machine_name)
         if entry is None:
             entry = {"lock": asyncio.Lock(), "client": None}
@@ -47,6 +49,18 @@ class FileOps:
                     pass
         self._pool.clear()
 
+    async def close_machine(self, machine_name: str) -> None:
+        """关闭指定机器的复用连接（本机目标关闭时调用）。"""
+        entry = self._pool.pop(str(machine_name or ""), None)
+        if entry is None:
+            return
+        client = entry.get("client")
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                pass
+
     # ---------- 传输 ----------
 
     async def upload(self, machine_name: str, local_path: str, remote_path: str,
@@ -63,7 +77,7 @@ class FileOps:
         :raises ValueError: 机器不存在或超体积上限
         :raises ConnectionError: SSH 连接失败
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         if not os.path.isfile(local_path):
             raise FileNotFoundError(local_path)
         client, lock = await self._client(machine_name)
@@ -87,7 +101,7 @@ class FileOps:
         :raises ValueError: 机器不存在或超体积上限
         :raises ConnectionError: SSH 连接失败
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         os.makedirs(os.path.dirname(os.path.abspath(local_path)) or ".", exist_ok=True)
         client, lock = await self._client(machine_name)
         async with lock:
@@ -123,7 +137,7 @@ class FileOps:
         :param actor: [str] 操作者标识
         :return: [str] 文件文本
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         client, lock = await self._client(machine_name)
         async with lock:
             return await client.read_text(remote_path, max_bytes=EDIT_MAX_BYTES)
@@ -139,7 +153,7 @@ class FileOps:
         :param actor: [str] 操作者标识
         :return: [dict] {"size"}
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         client, lock = await self._client(machine_name)
         async with lock:
             info = await client.write_text(remote_path, text)
@@ -154,7 +168,7 @@ class FileOps:
         :param remote_path: [str] 目录路径
         :param actor: [str] 操作者标识
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         client, lock = await self._client(machine_name)
         async with lock:
             await client.mkdir(remote_path)
@@ -170,7 +184,7 @@ class FileOps:
         :param new_path: [str] 新路径
         :param actor: [str] 操作者标识
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         client, lock = await self._client(machine_name)
         async with lock:
             await client.rename(old_path, new_path)
@@ -187,16 +201,18 @@ class FileOps:
         :param is_dir: [bool] 是否目录
         :param actor: [str] 操作者标识
         """
-        self._machine(machine_name)
+        self._machine(machine_name, actor)
         client, lock = await self._client(machine_name)
         async with lock:
             await client.delete(remote_path, is_dir=is_dir)
         self.main.audit.record(machine_name, actor, "file_delete",
                                remote_path, "confirm" if is_dir else "warn")
 
-    def _machine(self, name: str) -> dict:
-        """{!--< internal-use >!--} 取机器，不存在抛 ValueError。"""
+    def _machine(self, name: str, actor: str = "") -> dict:
+        """{!--< internal-use >!--} 取机器；本机目标仅控制台操作者可用。"""
         machine = self.main.fleet.get(str(name or ""))
         if machine is None:
             raise ValueError(f"machine not found: {name}")
+        if machine.get("virtual") and not str(actor or "").startswith("dashboard"):
+            raise ValueError("local target is dashboard-only")
         return machine
