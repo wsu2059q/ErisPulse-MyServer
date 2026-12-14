@@ -14,6 +14,17 @@ from .ops import output_view
 from .utils import truncate_output
 
 
+def _reply_text(reply) -> str:
+    """{!--< internal-use >!--} 对话回复正文：取首个 text 段。
+
+    群聊 alt_message 带 "@昵称 " 前缀，直接当答案会污染机器名/密码等输入。
+    """
+    for segment in reply.get_message() or []:
+        if segment.get("type") == "text":
+            return str((segment.get("data") or {}).get("text", "")).strip()
+    return str(reply.get_alt_message() or "").strip()
+
+
 def register_commands(main) -> None:
     """注册全部命令（on_load 调用）。"""
     menu = Menu(main)
@@ -80,6 +91,13 @@ class Menu:
     async def show_status(self, event) -> None:
         """单机实时状态。"""
         name = self._arg(event)
+        if not name:
+            names = self.main.fleet.names()
+            if not names:
+                await event.reply(texts.t("machine_empty"))
+            else:
+                await event.reply(texts.t("status_usage", names=", ".join(names)))
+            return
         result = await self.main.ops.status(name)
         if not result.get("ok"):
             await event.reply(result.get("error", "unknown error"))
@@ -136,7 +154,7 @@ class Menu:
             reply = await conv.wait()
             if reply is None:
                 return
-            text = reply.get_text().strip()
+            text = _reply_text(reply)
             if key == "port" and not text:
                 text = "22"
             if key == "username" and not text:
@@ -167,7 +185,7 @@ class Menu:
             reply = await conv.wait()
             if reply is None:
                 return
-            machine = {**answers, "auth_type": "password", "password": reply.get_text().strip()}
+            machine = {**answers, "auth_type": "password", "password": _reply_text(reply)}
         conv.close()
 
         if self.main.fleet.get(machine["name"]) is not None:
@@ -206,7 +224,7 @@ class Menu:
             conv.close()
             if reply is None:
                 return
-            machine_name = reply.get_text().strip()
+            machine_name = _reply_text(reply)
         machine = self.main.fleet.get(machine_name)
         if machine is None:
             await event.reply(texts.t("machine_not_found", name=machine_name,
@@ -233,7 +251,7 @@ class Menu:
                 if reply is None:
                     await client.close()
                     return
-                answer = reply.get_text().strip().lower()
+                answer = _reply_text(reply).lower()
                 if answer in ("", "y", "yes", "是"):
                     await conv.say(texts.t("tmux_installing"))
                     install = await client.exec_command(INSTALL_TMUX_CMD, timeout=300)
@@ -262,7 +280,7 @@ class Menu:
                 reply = await conv.wait()
                 if reply is None:
                     break
-                text = reply.get_text().strip()
+                text = _reply_text(reply)
                 if not text:
                     continue
                 if script_mode:
@@ -317,11 +335,20 @@ class Menu:
     # ---- 工具 ----
 
     def _arg(self, event) -> str:
-        """{!--< internal-use >!--} 命令参数文本。"""
+        """{!--< internal-use >!--} 命令参数文本。
+
+        优先取框架解析的 event["command"]["args"]：群聊 alt_message 形如
+        "@昵称 /server.status web-1"，按空白切首 token 会把整段原文当参数。
+        """
+        info = event.get("command")
+        if isinstance(info, dict) and info.get("args") is not None:
+            return " ".join(str(item) for item in info["args"]).strip()
         text = str(event.get_alt_message() or "").strip()
-        # 去掉命令前缀本身（"server.status web-1" → "web-1"）
-        for token in text.split(maxsplit=1)[1:]:
-            return token.strip()
+        prefix = getattr(command, "prefix", "/")
+        tokens = text.split()
+        for index, token in enumerate(tokens):
+            if token.startswith(prefix):
+                return " ".join(tokens[index + 1:])
         return ""
 
     def _actor(self, event) -> str:

@@ -5,7 +5,7 @@ AI 代管（qvq 约定服务）、危险命令分级确认、远端 tmux 会话�
 舰队批量操作、审计回放、阈值告警进聊天、本机执行通道。
 """
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 from .Main import Main  # noqa: E402
 

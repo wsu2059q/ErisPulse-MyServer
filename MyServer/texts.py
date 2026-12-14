@@ -203,6 +203,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "zh-CN": "完成。",
         "en": "Done.",
     },
+    "status_usage": {
+        "zh-CN": "用法：server.status <机器名>。可用：{names}",
+        "en": "Usage: server.status <name>. Available: {names}",
+    },
 }
 
 
